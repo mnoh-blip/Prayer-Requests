@@ -177,6 +177,10 @@ body.in .card{animation:rise 1s .25s cubic-bezier(.3,.7,.2,1) both}
 .badge.urg{background:rgba(255,110,100,.3);color:#ffd2ce}
 .hrs{display:flex;align-items:center;gap:8px;font-size:.8rem;color:var(--muted);margin:0}
 .hin{width:72px;background:rgba(255,255,255,.08);color:#fff;border:1px solid var(--line);border-radius:8px;padding:5px 8px;font:inherit;text-align:right}
+.tsel{display:inline-flex;align-items:center;gap:4px}
+.usel{background:rgba(255,255,255,.08);color:#fff;border:1px solid var(--line);border-radius:8px;padding:5px 6px;font:inherit}
+.usel option{color:#000}
+.sec{margin-left:6px;padding:3px 9px;border-radius:999px;border:1px solid var(--line);font-size:.75rem;color:#cfe0ff;white-space:nowrap}
 .hin:focus{outline:0;border-color:#8fb0ea;box-shadow:0 0 0 3px rgba(120,160,235,.2)}
 .nin{width:100%;background:rgba(255,255,255,.05);color:#fff;border:1px dashed var(--line);border-radius:10px;padding:8px 12px;font-size:.8125rem}
 .nin:focus{outline:0;border-color:#8fb0ea}
@@ -1080,13 +1084,28 @@ $("csel").addEventListener("change",e=>{catF=e.target.value;shown=PAGE;render()}
 $("ssel").addEventListener("change",e=>{sortBy=e.target.value;shown=PAGE;render()});
 
 const HRS_MAX=999;
-function hoursSel(val,cb){
-  const i=document.createElement("input");
-  i.type="number";i.min="0";i.max=String(HRS_MAX);i.step="0.5";i.inputMode="decimal";
-  i.className="hin";i.placeholder="0";i.value=val||"";
-  i.onchange=()=>{let v=parseFloat(i.value);if(!(v>=0))v=0;v=Math.min(v,HRS_MAX);i.value=v||"";cb(v)};
-  return i;
+/* Daily prayer time: stored in minutes per day in prayedLog {dYYYYMMDD: minutes}.
+   "Prayed for" = today's entry (last value written that day wins).
+   "Section" = legacy prayedHours + every earlier day, so it grows by itself when a day ends. */
+const dayKey=(d=new Date())=>"d"+d.getFullYear()+String(d.getMonth()+1).padStart(2,"0")+String(d.getDate()).padStart(2,"0");
+const todayMin=i=>+(i.prayedLog&&i.prayedLog[dayKey()])||0;
+const sectionMin=i=>{const t=dayKey();let s=Math.round((+i.prayedHours||0)*60);const L=i.prayedLog||{};for(const k in L)if(k<t)s+=+L[k]||0;return s};
+const fmtMin=m=>{m=Math.round(m||0);const h=Math.floor(m/60),r=m%60;return h&&r?`${h}h ${r}m`:h?`${h}h`:`${r}m`};
+const saveToday=(id,mins,extra)=>updateDoc(doc(db,COL,id),Object.assign({["prayedLog."+dayKey()]:mins},extra||{}));
+function timeSel(mins,cb){
+  const w=document.createElement("span");w.className="tsel";
+  const inp=document.createElement("input");inp.type="number";inp.min="0";inp.step="any";inp.inputMode="decimal";inp.className="hin";inp.placeholder="0";
+  const u=document.createElement("select");u.className="usel";u.setAttribute("aria-label","Unit");
+  u.innerHTML='<option value="h">h</option><option value="m">m</option>';
+  let unit=(mins>0&&mins%60!==0)?"m":"h";u.value=unit;
+  const show=()=>{const v=unit==="h"?mins/60:mins;inp.value=v?+v.toFixed(2):""};
+  inp.onchange=()=>{let v=parseFloat(inp.value);if(!(v>=0))v=0;mins=Math.min(Math.round(unit==="h"?v*60:v),HRS_MAX*60);show();cb(mins)};
+  u.onchange=()=>{unit=u.value;show()};
+  show();w.append(inp,u);return w;
 }
+const secBadge=i=>{const e=document.createElement("span");e.className="sec";e.textContent="Section "+fmtMin(sectionMin(i));return e};
+let lastDay=dayKey();
+setInterval(()=>{const k=dayKey();if(k!==lastDay){lastDay=k;try{render()}catch(e){}}},30000);
 const FOLDERS={active:"Inbox",hidden:"Hidden",archive:"Archive",trash:"Trash"},TRASH_DAYS=30;
 let view="active";const sel=new Set(),purged=new Set();
 const folderOf=i=>i.folder||"active";
@@ -1180,8 +1199,8 @@ $("emptyBtn").onclick=()=>deleteForever(items.filter(i=>folderOf(i)==="trash"));
 function render(){
   const act=items.filter(i=>folderOf(i)==="active");
   const n=act.filter(i=>!i.prayed).length,late=act.filter(isLate).length,urg=act.filter(i=>i.urgent&&!i.prayed).length;
-  const hrs=items.reduce((s,i)=>s+(+i.prayedHours||0),0);
-  $("stat").textContent=`${act.length} in inbox · ${n} not yet prayed · ${urg} urgent · ${late} waiting ${LATE_DAYS}+ days · ${hrs} prayer hours`;
+  const hrs=items.reduce((s,i)=>s+sectionMin(i)+todayMin(i),0);
+  $("stat").textContent=`${act.length} in inbox · ${n} not yet prayed · ${urg} urgent · ${late} waiting ${LATE_DAYS}+ days · ${+(hrs/60).toFixed(1)} prayer hours`;
   Object.keys(FOLDERS).forEach(k=>{const b=$("views").querySelector(`[data-v=${k}]`);b.querySelector(".vc").textContent=items.filter(i=>folderOf(i)===k).length;b.classList.toggle("on",k===view)});
   $("trashNote").classList.toggle("hide",view!=="trash");$("emptyBtn").classList.toggle("hide",view!=="trash");
   $("drawBtn").classList.toggle("hide",view!=="active");document.querySelector(".fbox").classList.toggle("hide",view!=="active");
@@ -1216,7 +1235,7 @@ function render(){
     if(view!=="trash"){
       acts.append(mvBtn(i.prayed?"Mark as not prayed":"Mark as prayed",()=>updateDoc(doc(db,COL,i.id),{prayed:!i.prayed})));
       const hw=document.createElement("label");hw.className="hrs";
-      hw.append("Prayed for ",hoursSel(i.prayedHours,h=>updateDoc(doc(db,COL,i.id),{prayedHours:h}))," h");
+      hw.append("Prayed for (today) ",timeSel(todayMin(i),m=>saveToday(i.id,m).catch(e=>{console.error(e);alert("Could not save.")})),secBadge(i));
       acts.append(hw);
       if(view==="active"&&i.shareConsent)acts.append(mvBtn(i.onBoard?"Remove from board":"Publish to board",()=>i.onBoard?unpublish(i):publish(i)));
     }
@@ -1235,8 +1254,8 @@ $("csvBtn").onclick=()=>{
   const v=sorted(items.filter(match));
   if(!v.length)return alert("There are no requests to export.");
   const esc=s=>{s=String(s??"").replace(/\r?\n/g," ");if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
-  const head=["Date","Name","Email","Grade","Topic","Urgent","Request","Prayed","Hours prayed","Answered","Board consent","Note","Folder"];
-  const rows=v.map(i=>[i.createdAt?.toDate?i.createdAt.toDate().toISOString():"",who(i),i.email,i.grade,i.category||"",i.urgent?"yes":"no",i.request,i.prayed?"yes":"no",i.prayedHours||0,i.answered?"yes":"no",i.shareConsent?"yes":"no",i.note||"",FOLDERS[folderOf(i)]]);
+  const head=["Date","Name","Email","Grade","Topic","Urgent","Request","Prayed","Prayed today (min)","Section (min)","Answered","Board consent","Note","Folder"];
+  const rows=v.map(i=>[i.createdAt?.toDate?i.createdAt.toDate().toISOString():"",who(i),i.email,i.grade,i.category||"",i.urgent?"yes":"no",i.request,i.prayed?"yes":"no",todayMin(i),sectionMin(i),i.answered?"yes":"no",i.shareConsent?"yes":"no",i.note||"",FOLDERS[folderOf(i)]]);
   const csv="\ufeff"+[head,...rows].map(r=>r.map(esc).join(",")).join("\r\n");
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
   a.download="prayer-requests-"+new Date().toISOString().slice(0,10)+".csv";document.body.append(a);a.click();a.remove();
@@ -1372,9 +1391,9 @@ function showPick(i){
   const b=document.createElement("b");b.textContent=gl(i.grade);nm.append(b);
   res.querySelector(".mail").textContent=i.email?("✉ "+i.email):"";
   res.querySelector("p").textContent=i.request;
-  let h=i.prayedHours||0;
-  res.querySelector(".hrs").append("Prayed for ",hoursSel(h,v=>h=v)," h");
-  $("dPray").onclick=async()=>{try{await updateDoc(doc(db,COL,i.id),{prayed:true,prayedHours:h});closeDraw()}catch(e){console.error(e);alert("Could not update. Please try again.")}};
+  let h=todayMin(i);
+  res.querySelector(".hrs").append("Prayed for (today) ",timeSel(h,v=>h=v),secBadge(i));
+  $("dPray").onclick=async()=>{try{await updateDoc(doc(db,COL,i.id),{prayed:true,["prayedLog."+dayKey()]:h});closeDraw()}catch(e){console.error(e);alert("Could not update. Please try again.")}};
   $("dAgain").onclick=()=>$("drawBtn").onclick();
   $("dClose").onclick=closeDraw;
 }
