@@ -341,7 +341,7 @@ body.locked header,body.locked main,body.locked footer{display:none!important}
         </div>
         <button class="send" id="send" type="submit"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>Send to Prayer Department</button>
         <p class="msg" id="msg" role="alert" aria-live="polite"></p>
-        <p class="note">Sending requires a Google sign-in. Only administrators can see your account email, even when you send anonymously. Editors receive a reviewed anonymous copy. Your draft is saved on this device until you send it. Tip: press Ctrl/⌘ + Enter to send.</p>
+        <p class="note">Sending requires a Google sign-in. Only administrators can see your account email, even when you send anonymously. Editors see the request without your name, email or grade. Do not include identifying details in your request text. Your draft is saved on this device until you send it. Tip: press Ctrl/⌘ + Enter to send.</p>
       </form>
       <div class="done hide" id="done">
         <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#4a6dbc" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m8 12.5 2.8 2.8L16 9.5"/></svg>
@@ -406,7 +406,7 @@ body.locked header,body.locked main,body.locked footer{display:none!important}
     <select id="csel" aria-label="Filter by topic"><option value="">All topics</option></select>
     <select id="ssel" aria-label="Sort"><option value="new">Newest first</option><option value="old">Oldest first</option><option value="urgent">Urgent first</option></select>
   </div>
-  <div class="tools"><button class="btn-g" id="selBtn">Select all</button><button class="btn-g" id="drawBtn">Draw a request</button><button class="btn-g" id="csvBtn">Export CSV</button><button class="btn-g hide" id="syncBtn">Prepare existing requests</button><button class="btn-g hide" id="emptyBtn">Empty trash</button></div>
+  <div class="tools"><button class="btn-g" id="selBtn">Select all</button><button class="btn-g" id="drawBtn">Draw a request</button><button class="btn-g" id="csvBtn">Export CSV</button><button class="btn-g hide" id="emptyBtn">Empty trash</button></div>
   <div class="bulk hide" id="bulk"><span id="bcount"></span><div class="acts" id="bacts"></div></div>
   <div class="fbox">
     <label for="ftxt">Featured prayer focus (shown to everyone on the main page)</label>
@@ -430,7 +430,7 @@ body.locked header,body.locked main,body.locked footer{display:none!important}
     <h2 id="faqH">Frequently asked questions</h2>
     <div class="faq">
       <details><summary>Who can see my request?</summary><p>Only the Prayer Department. A request is never shown publicly unless you agree to the Prayer Board, and then only without your name and after it has been reviewed.</p></details>
-      <details><summary>Can I send a request anonymously?</summary><p>Yes. Administrators can see the account email; editors receive only reviewed anonymous copies without name, email or grade. Avoid identifying details in the request text.</p></details>
+      <details><summary>Can I send a request anonymously?</summary><p>Yes. Administrators can see the account email; editors see requests without the submitted name, email or grade. Avoid identifying details in the request text.</p></details>
       <details><summary>Why do I need to sign in with Google?</summary><p>It keeps the form safe from spam and lets you see the status of your own requests later.</p></details>
       <details><summary>Can I delete or change my request?</summary><p>You can delete a request, withdraw it from the Prayer Board, or mark it as answered anytime from "My requests" after signing in.</p></details>
       <details><summary>What does "urgent" mean?</summary><p>Use it when you would like the Prayer Department to pray as soon as possible. It is not for emergencies. If someone is in danger, call 911, or call or text 988 in the US.</p></details>
@@ -483,7 +483,7 @@ body.locked header,body.locked main,body.locked footer{display:none!important}
   <div class="box priv-box">
     <h3>Privacy &amp; data</h3>
     <h4>What we collect</h4>
-    <ul><li>Your name (unless you choose anonymous), grade, topic and the request you write. Administrators can see these; editors receive only a reviewed anonymous copy and limited status information.</li><li>The email of the Google account you sign in with, even when you send anonymously.</li></ul>
+    <ul><li>Your name (unless you choose anonymous), grade, topic and the request you write. Administrators can see these; editors see the request without the submitted name, email or grade. Avoid identifying details in the text.</li><li>The email of the Google account you sign in with, even when you send anonymously.</li></ul>
     <h4>Who can see it</h4>
     <p>Only the Prayer Department. Your request is never shown publicly unless you tick the Prayer Board consent box, and then only without your name and after it has been reviewed.</p>
     <h4>Your choices</h4>
@@ -1054,7 +1054,7 @@ onAuthStateChanged(auth,async u=>{
   $("tabInbox").classList.toggle("hide",!isStaff());
   $("who").classList.toggle("hide",!u);$("who").textContent=isAdmin?"Admin":isEditor?"Editor":u?u.email:"";
   $("auth").textContent="Account";
-  $("syncBtn").classList.toggle("hide",!isAdmin);$("gsel").classList.toggle("hide",isEditor);$("q").placeholder=isEditor?"Search anonymous request or topic":"Search name, email, note or request";
+  $("gsel").classList.toggle("hide",isEditor);$("q").placeholder=isEditor?"Search anonymous request or topic":"Search name, email, note or request";
   if(isStaff()){$("ftxt").value=$("featT").textContent;if(!sending)show("i");listen()}
   listenMine(isStaff()?null:u);refreshBoardAuth();
 });
@@ -1110,24 +1110,33 @@ function listenMine(u){
 const privateRef=id=>doc(db,COL,id), anonRef=id=>doc(db,ANON,id), boardRef=id=>doc(db,BOARD,id);
 const sharedKeys=["prayed","prayedHours","answered","shareConsent","onBoard","folder","trashedAt","editorText","editorApproved","editorNote"];
 function mirror(v){return {category:v.category,urgent:v.urgent,createdAt:v.createdAt,prayed:v.prayed===true,prayedHours:v.prayedHours||0,answered:v.answered===true,shareConsent:v.shareConsent===true,onBoard:v.onBoard===true,folder:v.folder||"active",trashedAt:v.trashedAt||null,editorText:v.editorApproved?v.editorText||"":"",editorApproved:v.editorApproved===true,editorNote:v.editorNote||""};}
+function automaticEditorText(v){
+  let text=String(v.request||"");
+  const full=[v.firstName,v.lastName].filter(Boolean).join(" ").trim();
+  const escapeRE=s=>s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+  for(const identity of [full,v.email].filter(x=>typeof x==="string"&&x.length>=3)){
+    text=text.replace(new RegExp(escapeRE(identity),"gi"),"[redacted]");
+  }
+  return text.replace(/[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+/gi,"[redacted]").slice(0,1000);
+}
 function mirroredPatch(p){return Object.fromEntries(Object.entries(p).filter(([k])=>sharedKeys.includes(k)));}
-async function createPrayer(v){const r=doc(collection(db,COL)),b=writeBatch(db);b.set(r,{...v,editorMirror:true});b.set(anonRef(r.id),mirror(v));return b.commit();}
+async function createPrayer(v){const r=doc(collection(db,COL)),b=writeBatch(db),p={...v,editorMirror:true,editorApproved:true,editorText:automaticEditorText(v)};b.set(r,p);b.set(anonRef(r.id),mirror(p));return b.commit();}
 async function ownerUpdate(i,p,removeBoard=false){const b=writeBatch(db);b.update(privateRef(i.id),p);if(i.editorMirror)b.update(anonRef(i.id),mirroredPatch(p));if(removeBoard&&i.onBoard)b.delete(boardRef(i.id));return b.commit();}
 async function removePrayer(id){const b=writeBatch(db);b.delete(privateRef(id));b.delete(anonRef(id));b.delete(boardRef(id));return b.commit();}
 function listen(){
   if(unsub)unsub();const epoch=authEpoch;
   unsub=onSnapshot(query(collection(db,isEditor?ANON:COL),orderBy("createdAt","desc")),s=>{
     if(epoch!==authEpoch||!isStaff())return;
-    items=s.docs.map(d=>{const v=d.data();return isEditor?{id:d.id,...v,anonymous:true,request:v.editorApproved?v.editorText:"Awaiting anonymous review by an administrator.",note:v.editorNote||""}:{id:d.id,...v};});render();
+    items=s.docs.map(d=>{const v=d.data();return isEditor?{id:d.id,...v,anonymous:true,request:v.editorText||"",note:v.editorNote||""}:{id:d.id,...v};});if(isEditor)items=items.filter(i=>i.editorApproved&&i.editorText);render();if(isAdmin&&!s.metadata.fromCache)prepareLegacyRequests(items,epoch);
   },err=>{if(epoch===authEpoch){$("list").textContent="Could not load requests. Check your Firestore rules.";console.error(err)}});
 }
 async function staffUpdate(id,patch,boardAction=null){
   if(!isStaff())throw Error("Staff sign-in required");
   if(isAdmin){return runTransaction(db,async t=>{
     const snap=await t.get(privateRef(id));if(!snap.exists())throw Error("Request missing");const v=snap.data();
-    const p={...patch,editorMirror:true};if(p.editorApproved===false)p.editorText="";
-    if(boardAction==="publish"){if(!v.shareConsent||!v.editorApproved||(v.folder||"active")!=="active")throw Error("Consent and anonymous review required");p.onBoard=true;t.set(boardRef(id),{text:v.editorText,prayCount:0,publishedAt:serverTimestamp()});}
-    if(boardAction==="unpublish"||(v.onBoard&&(p.editorApproved===false||"editorText" in p||(p.folder&&p.folder!=="active")))){p.onBoard=false;if(v.onBoard)t.delete(boardRef(id));}
+    const p={...patch,editorMirror:true};if(!v.editorApproved||!v.editorText){p.editorApproved=true;p.editorText=automaticEditorText(v);}
+    if(boardAction==="publish"){if(!v.shareConsent||(v.folder||"active")!=="active")throw Error("Consent required");p.onBoard=true;t.set(boardRef(id),{text:p.editorText||v.editorText,prayCount:0,publishedAt:serverTimestamp()});}
+    if(boardAction==="unpublish"||(v.onBoard&&(p.folder&&p.folder!=="active"))){p.onBoard=false;if(v.onBoard)t.delete(boardRef(id));}
     t.update(privateRef(id),p);t.set(anonRef(id),mirror({...v,...p}));
   });}
   const b=writeBatch(db);const p={...patch};const i=items.find(x=>x.id===id);if(!i)throw Error("Request missing");
@@ -1135,7 +1144,15 @@ async function staffUpdate(id,patch,boardAction=null){
   if(boardAction==="unpublish"){p.onBoard=false;if(i.onBoard)b.delete(boardRef(id));}
   b.update(privateRef(id),p);b.update(anonRef(id),mirroredPatch(p));return b.commit();
 }
-$("syncBtn").onclick=async()=>{if(!isAdmin)return;const pending=items.filter(i=>!i.editorMirror);if(!pending.length)return toast("All requests prepared");$("syncBtn").disabled=true;try{for(const i of pending)await staffUpdate(i.id,{});toast(`${pending.length} requests prepared. Review anonymous text before sharing.`)}catch(e){console.error(e);alert("Some requests could not be prepared. Try again.")}finally{$("syncBtn").disabled=false}};
+const migrationAttempts=new Set();
+async function prepareLegacyRequests(list,epoch){
+  for(const i of list){
+    if(!isAdmin||authEpoch!==epoch)return;
+    if(i.editorMirror&&i.editorApproved&&i.editorText)continue;
+    const key=epoch+":"+i.id;if(migrationAttempts.has(key))continue;migrationAttempts.add(key);
+    try{await staffUpdate(i.id,{})}catch(e){console.error("Automatic anonymous request preparation failed",i.id,e);}
+  }
+}
 
 $("filters").onclick=e=>{const b=e.target.closest("button");if(!b)return;filter=b.dataset.f;shown=PAGE;[...$("filters").children].forEach(x=>x.classList.toggle("on",x===b));render()};
 $("q").addEventListener("input",e=>{term=e.target.value.trim().toLowerCase();shown=PAGE;render()});
@@ -1176,7 +1193,7 @@ const sorted=a=>{
   else if(sortBy==="urgent")a.sort((x,y)=>(y.urgent&&!y.prayed?1:0)-(x.urgent&&!x.prayed?1:0)||created(y)-created(x));
   return a;
 };
-const publish=async i=>{try{if(!i.editorApproved||!i.editorText){alert("Save a reviewed anonymous copy before publishing.");return}await staffUpdate(i.id,{},"publish")}catch(e){console.error(e);alert("Could not publish. Check consent and rules.")}};
+const publish=async i=>{try{await staffUpdate(i.id,{},"publish")}catch(e){console.error(e);alert("Could not publish. Check consent and rules.")}};
 const unpublish=async i=>{try{await staffUpdate(i.id,{},"unpublish")}catch(e){console.error(e);alert("Could not remove from board.")}};
 const mvBtn=(label,fn)=>{const b=document.createElement("button");b.className="btn-g";b.type="button";b.textContent=label;b.onclick=fn;return b};
 const plural=n=>n+" request"+(n===1?"":"s");
@@ -1252,23 +1269,15 @@ function render(){
     el.querySelector(".time").textContent=t;
     el.querySelector(".mail").textContent=!isEditor&&i.email?("✉ "+i.email):"";el.querySelector(".mail").classList.toggle("hide",isEditor);
     el.querySelector("p").textContent=i.request;
-    const ni=el.querySelector(".nin");ni.value=i.note||"";ni.placeholder=isEditor?"Editor note (do not include identifying details)":"Private note (admin only)";
+    const ni=el.querySelector(".nin");ni.value=i.note||"";ni.placeholder=isEditor?"Private note (do not include identifying details)":"Private note (admin only)";
     ni.onchange=()=>staffUpdate(i.id,isEditor?{editorNote:ni.value.trim()}:{note:ni.value.trim()}).catch(err=>{console.error(err);alert("Could not save the note.")});
-    if(isAdmin){
-      const review=document.createElement("textarea");review.maxLength=1000;review.style.minHeight="85px";review.placeholder="Anonymous editor copy: remove names, emails, schools, locations and identifying details";review.value=i.editorText||i.request||"";
-      const label=document.createElement("label");label.textContent="Editor copy (review before sharing)";label.append(review);
-      const save=mvBtn("Save anonymous copy",async()=>{if(!review.value.trim()||!confirm("Confirm this copy contains no identifying information?"))return;try{await staffUpdate(i.id,{editorText:review.value.trim(),editorApproved:true});toast("Anonymous copy saved")}catch(e){alert("Could not save anonymous copy.")}});
-      const revoke=mvBtn("Withdraw editor copy",async()=>{try{await staffUpdate(i.id,{editorApproved:false});toast("Editor copy withdrawn")}catch(e){alert("Could not withdraw copy.")}});
-      const status=document.createElement("small");status.textContent=i.editorApproved?"Approved for editor":"Awaiting anonymous review";
-      const editorNote=document.createElement("small");editorNote.textContent=i.editorNote?"Editor note: "+i.editorNote:"No editor note";ni.after(label,status,save,revoke,editorNote);
-    }
     const acts=el.querySelector(".acts");
     if(view!=="trash"){
       acts.append(mvBtn(i.prayed?"Mark as not prayed":"Mark as prayed",()=>staffUpdate(i.id,{prayed:!i.prayed})));
       const hw=document.createElement("label");hw.className="hrs";
       hw.append("Prayed for ",hoursSel(i.prayedHours,h=>staffUpdate(i.id,{prayedHours:h}))," h");
       acts.append(hw);
-      if(view==="active"&&i.shareConsent&&(!isEditor||i.editorApproved||i.onBoard))acts.append(mvBtn(i.onBoard?"Remove from board":"Publish to board",()=>i.onBoard?unpublish(i):publish(i)));
+      if(view==="active"&&i.shareConsent)acts.append(mvBtn(i.onBoard?"Remove from board":"Publish to board",()=>i.onBoard?unpublish(i):publish(i)));
     }
     moveButtons([i]).forEach(x=>acts.append(x));
     L.append(el);
