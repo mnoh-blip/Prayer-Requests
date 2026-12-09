@@ -1108,8 +1108,8 @@ function listenMine(u){
 }
 
 const privateRef=id=>doc(db,COL,id), anonRef=id=>doc(db,ANON,id), boardRef=id=>doc(db,BOARD,id);
-const sharedKeys=["prayed","prayedHours","answered","shareConsent","onBoard","folder","trashedAt","editorText","editorApproved","editorNote"];
-function mirror(v){return {category:v.category,urgent:v.urgent,createdAt:v.createdAt,prayed:v.prayed===true,prayedHours:v.prayedHours||0,answered:v.answered===true,shareConsent:v.shareConsent===true,onBoard:v.onBoard===true,folder:v.folder||"active",trashedAt:v.trashedAt||null,editorText:v.editorApproved?v.editorText||"":"",editorApproved:v.editorApproved===true,editorNote:v.editorNote||""};}
+const sharedKeys=["prayed","prayedHours","prayerDay","dailyMinutes","sessionMinutes","prayerUnit","answered","shareConsent","onBoard","folder","trashedAt","editorText","editorApproved","editorNote"];
+function mirror(v){return {...(v.prayerDay?{prayerDay:v.prayerDay,dailyMinutes:v.dailyMinutes,sessionMinutes:v.sessionMinutes,prayerUnit:v.prayerUnit}:{}),category:v.category,urgent:v.urgent,createdAt:v.createdAt,prayed:v.prayed===true,prayedHours:v.prayedHours||0,answered:v.answered===true,shareConsent:v.shareConsent===true,onBoard:v.onBoard===true,folder:v.folder||"active",trashedAt:v.trashedAt||null,editorText:v.editorApproved?v.editorText||"":"",editorApproved:v.editorApproved===true,editorNote:v.editorNote||""};}
 function automaticEditorText(v){
   let text=String(v.request||"");
   const full=[v.firstName,v.lastName].filter(Boolean).join(" ").trim();
@@ -1160,14 +1160,87 @@ $("gsel").addEventListener("change",e=>{gradeF=e.target.value;shown=PAGE;render(
 $("csel").addEventListener("change",e=>{catF=e.target.value;shown=PAGE;render()});
 $("ssel").addEventListener("change",e=>{sortBy=e.target.value;shown=PAGE;render()});
 
-const HRS_MAX=999;
-function hoursSel(val,cb){
-  const i=document.createElement("input");
-  i.type="number";i.min="0";i.max=String(HRS_MAX);i.step="0.5";i.inputMode="decimal";
-  i.className="hin";i.placeholder="0";i.value=val||"";
-  i.onchange=()=>{let v=parseFloat(i.value);if(!(v>=0))v=0;v=Math.min(v,HRS_MAX);i.value=v||"";cb(v)};
-  return i;
+const HRS_MAX=999,PRAYER_MIN_MAX=HRS_MAX*60;
+// A shared calendar day makes rollover consistent on every device, including DST.
+const prayerCalendar=new Intl.DateTimeFormat("en-CA",{timeZone:"America/New_York",year:"numeric",month:"2-digit",day:"2-digit"});
+function prayerDay(now=new Date()){
+  const p=Object.fromEntries(prayerCalendar.formatToParts(now).map(x=>[x.type,x.value]));
+  return `${p.year}-${p.month}-${p.day}`;
 }
+function prayerTime(v,day=prayerDay()){
+  if(!v.prayerDay)return {today:0,session:Math.max(0,Math.round((+v.prayedHours||0)*60)),unit:"h"};
+  const daily=v.dailyMinutes||0,session=v.sessionMinutes||0,unit=v.prayerUnit==="m"?"m":"h";
+  return v.prayerDay<day?{today:0,session:session+daily,unit}:{today:daily,session,unit};
+}
+function formatPrayerMinutes(n){
+  n=Math.max(0,Math.round(n));const h=Math.floor(n/60),m=n%60;
+  return (h?h+"h":"")+(h&&m?" ":"")+(m||!h?m+"m":"");
+}
+function prayerTimePatch(v,minutes,unit,day=prayerDay()){
+  if(v.prayerDay&&v.prayerDay>day)throw Error("Prayer day is ahead of the current date.");
+  const t=prayerTime(v,day);
+  return {prayerDay:day,dailyMinutes:minutes,sessionMinutes:t.session,prayerUnit:unit};
+}
+async function savePrayerTime(id,minutes,unit,mark=false){
+  if(!isStaff())throw Error("Staff sign-in required");
+  if(!Number.isInteger(minutes)||minutes<0||minutes>PRAYER_MIN_MAX||!["h","m"].includes(unit))throw Error("Invalid prayer time");
+  const admin=isAdmin,epoch=authEpoch;
+  return runTransaction(db,async t=>{
+    if(epoch!==authEpoch||!isStaff()||admin!==isAdmin)throw Error("Staff session changed");
+    const snap=await t.get(admin?privateRef(id):anonRef(id));
+    if(!snap.exists())throw Error("Request missing");
+    const v=snap.data(),p=prayerTimePatch(v,minutes,unit);
+    if(mark)p.prayed=true;
+    if(admin){
+      p.editorMirror=true;
+      if(!v.editorApproved||!v.editorText){p.editorApproved=true;p.editorText=automaticEditorText(v);}
+      t.update(privateRef(id),p);t.set(anonRef(id),mirror({...v,...p}));
+    }else{
+      t.update(privateRef(id),p);t.update(anonRef(id),p);
+    }
+  });
+}
+function prayerTimeControl(v,onSave=null){
+  const w=document.createElement("span");w.className="hrs prayer-time";w.style.flexWrap="wrap";
+  const i=document.createElement("input");i.type="number";i.min="0";i.className="hin";i.placeholder="0";i.setAttribute("aria-label","Today's prayer time");
+  const u=document.createElement("select");u.className="hin";u.style.width="auto";u.setAttribute("aria-label","Prayer time unit");
+  for(const x of ["h","m"]){const o=document.createElement("option");o.value=x;o.textContent=x;o.style.color="#0e1a33";u.append(o);}
+  const session=document.createElement("span");session.setAttribute("aria-live","polite");
+  let dirty=false,displayDay="",initial=null;
+  function limits(){i.max=String(u.value==="h"?HRS_MAX:PRAYER_MIN_MAX);i.step=u.value==="h"?"any":"1";i.inputMode=u.value==="h"?"decimal":"numeric";}
+  function refresh(){
+    const day=prayerDay(),t=prayerTime(v,day);session.textContent="Session: "+formatPrayerMinutes(t.session);
+    if(day===displayDay||dirty)return;
+    displayDay=day;u.value=t.unit;limits();
+    i.value=t.today?(t.unit==="h"?Number((t.today/60).toFixed(4)):t.today):"";
+    initial={minutes:t.today,unit:t.unit};
+  }
+  function edit(){
+    const n=Number(i.value);const minutes=Math.min(PRAYER_MIN_MAX,Math.max(0,Math.round((Number.isFinite(n)?n:0)*(u.value==="h"?60:1))));
+    return {minutes,unit:u.value};
+  }
+  function commit(){
+    if(!dirty||!onSave)return;
+    const e=edit();dirty=false;
+    if(displayDay===prayerDay()&&initial&&e.minutes===initial.minutes&&e.unit===initial.unit)return;
+    initial=e;Promise.resolve(onSave(e)).catch(err=>{console.error(err);alert("Could not save prayer time. Please try again.");if(isStaff())render();});
+  }
+  i.addEventListener("input",()=>{dirty=true;});
+  u.addEventListener("change",()=>{dirty=true;limits();});
+  w.addEventListener("focusout",e=>{if(!w.contains(e.relatedTarget))commit();});
+  i.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();if(onSave){commit();i.blur();}}});
+  w.append("Prayed for ",i,u,session);w.refreshPrayerDay=refresh;w.getPrayerEdit=()=>dirty?edit():null;refresh();return w;
+}
+let visiblePrayerDay=prayerDay();
+function refreshPrayerCalendar(){
+  const day=prayerDay();if(day===visiblePrayerDay)return;
+  document.querySelectorAll(".prayer-time").forEach(x=>x.refreshPrayerDay?.());
+  if(document.activeElement?.closest(".prayer-time"))return;
+  visiblePrayerDay=day;if(isStaff())render();
+}
+setInterval(refreshPrayerCalendar,1000);
+addEventListener("focus",refreshPrayerCalendar);
+document.addEventListener("visibilitychange",refreshPrayerCalendar);
 const FOLDERS={active:"Inbox",hidden:"Hidden",archive:"Archive",trash:"Trash"},TRASH_DAYS=30;
 let view="active";const sel=new Set(),purged=new Set();
 const folderOf=i=>i.folder||"active";
@@ -1239,8 +1312,8 @@ $("emptyBtn").onclick=()=>deleteForever(items.filter(i=>folderOf(i)==="trash"));
 function render(){
   const act=items.filter(i=>folderOf(i)==="active");
   const n=act.filter(i=>!i.prayed).length,late=act.filter(isLate).length,urg=act.filter(i=>i.urgent&&!i.prayed).length;
-  const hrs=items.reduce((s,i)=>s+(+i.prayedHours||0),0);
-  $("stat").textContent=`${act.length} in inbox · ${n} not yet prayed · ${urg} urgent · ${late} waiting ${LATE_DAYS}+ days · ${hrs} prayer hours`;
+  const mins=items.reduce((s,i)=>{const t=prayerTime(i);return s+t.today+t.session},0);
+  $("stat").textContent=`${act.length} in inbox · ${n} not yet prayed · ${urg} urgent · ${late} waiting ${LATE_DAYS}+ days · ${formatPrayerMinutes(mins)} prayer time`;
   Object.keys(FOLDERS).forEach(k=>{const b=$("views").querySelector(`[data-v=${k}]`);b.querySelector(".vc").textContent=items.filter(i=>folderOf(i)===k).length;b.classList.toggle("on",k===view)});
   $("trashNote").classList.toggle("hide",view!=="trash");$("emptyBtn").classList.toggle("hide",view!=="trash"||!isAdmin);
   $("drawBtn").classList.toggle("hide",view!=="active");document.querySelector(".fbox").classList.toggle("hide",view!=="active");
@@ -1274,9 +1347,7 @@ function render(){
     const acts=el.querySelector(".acts");
     if(view!=="trash"){
       acts.append(mvBtn(i.prayed?"Mark as not prayed":"Mark as prayed",()=>staffUpdate(i.id,{prayed:!i.prayed})));
-      const hw=document.createElement("label");hw.className="hrs";
-      hw.append("Prayed for ",hoursSel(i.prayedHours,h=>staffUpdate(i.id,{prayedHours:h}))," h");
-      acts.append(hw);
+      acts.append(prayerTimeControl(i,e=>savePrayerTime(i.id,e.minutes,e.unit)));
       if(view==="active"&&i.shareConsent)acts.append(mvBtn(i.onBoard?"Remove from board":"Publish to board",()=>i.onBoard?unpublish(i):publish(i)));
     }
     moveButtons([i]).forEach(x=>acts.append(x));
@@ -1294,8 +1365,8 @@ $("csvBtn").onclick=()=>{
   const v=sorted(items.filter(match));
   if(!v.length)return alert("There are no requests to export.");
   const esc=s=>{s=String(s??"").replace(/\r?\n/g," ");if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
-  const head=isEditor?["Date","Name","Topic","Urgent","Request","Prayed","Hours prayed","Answered","Board consent","Editor note","Folder"]:["Date","Name","Email","Grade","Topic","Urgent","Request","Prayed","Hours prayed","Answered","Board consent","Note","Folder"];
-  const rows=v.map(i=>[i.createdAt?.toDate?i.createdAt.toDate().toISOString():"",who(i),i.email,i.grade,i.category||"",i.urgent?"yes":"no",i.request,i.prayed?"yes":"no",i.prayedHours||0,i.answered?"yes":"no",i.shareConsent?"yes":"no",i.note||"",FOLDERS[folderOf(i)]]);
+  const head=isEditor?["Date","Name","Topic","Urgent","Request","Prayed","Hours prayed","Answered","Board consent","Editor note","Folder","Today","Session"]:["Date","Name","Email","Grade","Topic","Urgent","Request","Prayed","Hours prayed","Answered","Board consent","Note","Folder","Today","Session"];
+  const rows=v.map(i=>[i.createdAt?.toDate?i.createdAt.toDate().toISOString():"",who(i),i.email,i.grade,i.category||"",i.urgent?"yes":"no",i.request,i.prayed?"yes":"no",(prayerTime(i).today+prayerTime(i).session)/60,i.answered?"yes":"no",i.shareConsent?"yes":"no",i.note||"",FOLDERS[folderOf(i)],formatPrayerMinutes(prayerTime(i).today),formatPrayerMinutes(prayerTime(i).session)]);
   const csv="\ufeff"+[head,...(isEditor?rows.map(r=>r.filter((_,j)=>j!==2&&j!==3)):rows)].map(r=>r.map(esc).join(",")).join("\r\n");
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
   a.download="prayer-requests-"+new Date().toISOString().slice(0,10)+".csv";document.body.append(a);a.click();a.remove();
@@ -1431,9 +1502,8 @@ function showPick(i){
   if(!isEditor){const b=document.createElement("b");b.textContent=gl(i.grade);nm.append(b);}
   res.querySelector(".mail").textContent=!isEditor&&i.email?("✉ "+i.email):"";res.querySelector(".mail").classList.toggle("hide",isEditor);
   res.querySelector("p").textContent=i.request;
-  let h=i.prayedHours||0;
-  res.querySelector(".hrs").append("Prayed for ",hoursSel(h,v=>h=v)," h");
-  $("dPray").onclick=async()=>{try{await staffUpdate(i.id,{prayed:true,prayedHours:h});closeDraw()}catch(e){console.error(e);alert("Could not update. Please try again.")}};
+  const time=prayerTimeControl(items.find(x=>x.id===i.id)||i);res.querySelector(".hrs").replaceWith(time);
+  $("dPray").onclick=async()=>{try{const e=time.getPrayerEdit();if(e)await savePrayerTime(i.id,e.minutes,e.unit,true);else await staffUpdate(i.id,{prayed:true});closeDraw()}catch(e){console.error(e);alert("Could not update. Please try again.")}};
   $("dAgain").onclick=()=>$("drawBtn").onclick();
   $("dClose").onclick=closeDraw;
 }
